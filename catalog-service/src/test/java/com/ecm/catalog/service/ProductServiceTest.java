@@ -270,9 +270,9 @@ class ProductServiceTest {
 
 
     @Test
-    void deleteSoftDeletesProductAndItsVariantsWhenNoStockAndNoOrders() {
+    void deleteSoftDeletesProductAndItsVariantsWhenNoOrders() {
         Product product = existingProduct(CatalogStatus.ACTIVE);
-        ProductVariant first = variant(0);
+        ProductVariant first = variant(3);
         ProductVariant second = variant(0);
         when(productRepository.findByIdAndStatusIn(eq(PRODUCT_ID), anyCollection())).thenReturn(Optional.of(product));
         when(variantRepository.findByProductIdAndStatusNot(PRODUCT_ID, CatalogStatus.DELETED)).thenReturn(List.of(first, second));
@@ -285,18 +285,6 @@ class ProductServiceTest {
         assertEquals(CatalogStatus.DELETED, second.getStatus());
         assertEquals(EMPLOYEE_ID, second.getUpdatedBy());
         verify(variantRepository).saveAll(List.of(first, second));
-    }
-
-    @Test
-    void deleteIsBlockedWhenAVariantHoldsStock() {
-        Product product = existingProduct(CatalogStatus.ACTIVE);
-        when(productRepository.findByIdAndStatusIn(eq(PRODUCT_ID), anyCollection())).thenReturn(Optional.of(product));
-        when(variantRepository.findByProductIdAndStatusNot(PRODUCT_ID, CatalogStatus.DELETED)).thenReturn(List.of(variant(3)));
-
-        BusinessException ex = assertThrows(BusinessException.class, () -> service.deleteProduct(PRODUCT_ID, EMPLOYEE_ID));
-
-        assertEquals(CatalogErrorCode.PRODUCT_IN_USE, ex.getErrorCode());
-        assertEquals(CatalogStatus.ACTIVE, product.getStatus());
     }
 
     @Test

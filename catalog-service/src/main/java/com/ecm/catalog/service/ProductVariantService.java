@@ -144,9 +144,9 @@ public class ProductVariantService {
 
     @Transactional
     public void deleteVariant(UUID productId, UUID variantId, UUID employeeId) {
-        // 1. A variant that has been ordered or holds stock is kept (set it INACTIVE instead)
+        // 1. A variant that has been ordered is kept (set it INACTIVE instead)
         ProductVariant variant = findLiveVariant(productId, variantId);
-        if (variant.getQuantity() > 0 || orderHistory.hasOrders(variantId)) {
+        if (orderHistory.hasOrders(variantId)) {
             throw new BusinessException(CatalogErrorCode.PRODUCT_IN_USE);
         }
 
