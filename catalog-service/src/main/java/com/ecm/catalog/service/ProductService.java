@@ -126,11 +126,10 @@ public class ProductService {
 
     @Transactional
     public void deleteProduct(UUID id, UUID employeeId) {
-        // 1. A product that already received stock or was ordered can no longer be deleted (hide it instead)
+        // 1. A product that was already ordered can no longer be deleted (hide it instead)
         Product product = findLiveProduct(id);
         List<ProductVariant> variants = productVariantRepository.findByProductIdAndStatusNot(id, CatalogStatus.DELETED);
-        if (variants.stream().anyMatch(variant -> variant.getQuantity() > 0)
-                || !orderHistory.orderedAmong(variants.stream().map(ProductVariant::getId).toList()).isEmpty()) {
+        if (!orderHistory.orderedAmong(variants.stream().map(ProductVariant::getId).toList()).isEmpty()) {
             throw new BusinessException(CatalogErrorCode.PRODUCT_IN_USE);
         }
 

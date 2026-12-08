@@ -394,8 +394,8 @@ class ProductVariantServiceTest {
     }
 
     @Test
-    void deleteSoftDeletesVariantWithoutStockOrOrders() {
-        ProductVariant variant = existingVariant(0);
+    void deleteSoftDeletesVariantWithoutOrders() {
+        ProductVariant variant = existingVariant(5);
         when(variantRepository.findById(VARIANT_ID)).thenReturn(Optional.of(variant));
 
         service.deleteVariant(PRODUCT_ID, VARIANT_ID, EMPLOYEE_ID);
@@ -405,16 +405,14 @@ class ProductVariantServiceTest {
     }
 
     @Test
-    void deleteIsBlockedByStockOrOrderHistory() {
-        ProductVariant withStock = existingVariant(2);
-        when(variantRepository.findById(VARIANT_ID)).thenReturn(Optional.of(withStock));
-        assertEquals(CatalogErrorCode.PRODUCT_IN_USE,
-                assertThrows(BusinessException.class, () -> service.deleteVariant(PRODUCT_ID, VARIANT_ID, EMPLOYEE_ID)).getErrorCode());
-
+    void deleteIsBlockedByOrderHistory() {
         ProductVariant ordered = existingVariant(0);
         when(variantRepository.findById(VARIANT_ID)).thenReturn(Optional.of(ordered));
         givenOrdered(VARIANT_ID);
-        assertThrows(BusinessException.class, () -> service.deleteVariant(PRODUCT_ID, VARIANT_ID, EMPLOYEE_ID));
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> service.deleteVariant(PRODUCT_ID, VARIANT_ID, EMPLOYEE_ID));
+        assertEquals(CatalogErrorCode.PRODUCT_IN_USE, ex.getErrorCode());
         assertEquals(CatalogStatus.ACTIVE, ordered.getStatus());
     }
 }
