@@ -81,7 +81,7 @@ public class CheckoutService {
 
         // 7. Reserve the stock through the outbox, in the same transaction as the order
         orderOutbox.reserveStock(order, savedItems);
-        return orderMapper.toDetail(order, savedItems, List.of(), null);
+        return orderMapper.toDetail(order, savedItems, List.of(), null, false, null);
     }
 
     /** The order a retry finds; a key another customer used is rejected. */
@@ -89,7 +89,7 @@ public class CheckoutService {
         if (!existing.getCustomerId().equals(customerId)) {
             throw new BusinessException(CommonErrorCode.CONFLICT, "Idempotency key already used");
         }
-        return orderMapper.toDetail(existing, orderItemRepository.findByOrderId(existing.getId()), List.of(), null);
+        return orderMapper.toDetail(existing, orderItemRepository.findByOrderId(existing.getId()), List.of(), null, false, null);
     }
 
     private ShippingMethod activeShippingMethod(UUID shippingMethodId) {

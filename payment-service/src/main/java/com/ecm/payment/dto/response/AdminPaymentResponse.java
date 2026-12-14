@@ -17,6 +17,10 @@ public record AdminPaymentResponse(
         Instant paidAt,
         Instant createdAt,
         Instant updatedAt,
-        UUID updatedBy
+        UUID updatedBy,
+        boolean refundPending,
+        String orderStatus,
+        Instant refundedAt,
+        Long refundedAmount
 ) {
 }

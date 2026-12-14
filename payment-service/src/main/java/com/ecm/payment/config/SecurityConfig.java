@@ -25,6 +25,7 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.GET, "/payments/vnpay/ipn", "/payments/vnpay/return").permitAll()
                         // Internal saga call from order-service (Feign sends no token); the gateway still requires auth.
                         .requestMatchers(HttpMethod.POST, "/payments").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/payments/admin/refund-summary").hasRole("ADMIN")
                         .requestMatchers("/payments/admin/**", "/payment-methods/admin").hasRole("EMPLOYEE")
                         .anyRequest().authenticated())
                 .exceptionHandling(exceptions -> exceptions

@@ -5,6 +5,8 @@ import com.ecm.common.exception.CommonErrorCode;
 import com.ecm.common.exception.ResourceNotFoundException;
 import com.ecm.order.dto.response.CursorPageResponse;
 import com.ecm.order.dto.response.OrderDetailResponse;
+import com.ecm.order.dto.response.OrderRefundStateResponse;
+import com.ecm.order.dto.response.ShipmentReturnResponse;
 import com.ecm.order.dto.response.OrderStatusResponse;
 import com.ecm.order.dto.response.OrderSummaryResponse;
 import com.ecm.order.entity.Order;
@@ -12,6 +14,7 @@ import com.ecm.order.entity.OrderItem;
 import com.ecm.order.entity.OrderStatus;
 import com.ecm.order.entity.OrderStatusHistory;
 import com.ecm.order.helper.PaymentLookup;
+import com.ecm.order.helper.OrderOutbox;
 import com.ecm.order.mapper.OrderMapper;
 import com.ecm.order.repository.OrderItemRepository;
 import com.ecm.order.repository.OrderRepository;
@@ -25,8 +28,11 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
+import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
@@ -37,11 +43,14 @@ public class OrderQueryService {
 
     private static final int DEFAULT_LIMIT = 20;
     private static final int MAX_LIMIT = 100;
+    private static final Set<OrderStatus> BEFORE_SHIPPING = Set.of(
+            OrderStatus.PENDING_PAYMENT, OrderStatus.PENDING_CONFIRMATION, OrderStatus.CONFIRMED);
 
     private final OrderRepository orderRepository;
     private final OrderItemRepository orderItemRepository;
     private final OrderStatusHistoryRepository historyRepository;
     private final PaymentLookup paymentLookup;
+    private final OrderOutbox orderOutbox;
     private final OrderMapper orderMapper;
 
     /** The same list as {@link #getOrders}, as a numbered page (zero-based) with its number and the totals. */
@@ -93,13 +102,29 @@ public class OrderQueryService {
 
         // 2. The snapshot lines, and the payment attempts, which live in the Payment Service
         List<OrderItem> items = orderItemRepository.findByOrderId(order.getId());
-        return orderMapper.toDetail(order, items, paymentLookup.forOrder(order.getId(), bearerToken), cancellationReason(order));
+        Optional<OrderStatusHistory> cancellation = cancellationOf(order);
+        ShipmentReturnResponse shipment = cancelledInTransit(cancellation.orElse(null)) ? orderOutbox.shipmentReturn(orderId) : null;
+        return orderMapper.toDetail(order, items, paymentLookup.forOrder(order.getId(), bearerToken),
+                cancellation.map(OrderStatusHistory::getReason).orElse(null), refundEligible(order, cancellation.orElse(null), shipment), shipment);
+    }
+
+    @Transactional(readOnly = true)
+    public List<OrderRefundStateResponse> refundStates(List<UUID> orderIds) {
+        Map<UUID, OrderStatusHistory> cancellations = new HashMap<>();
+        historyRepository.findByOrderIdInAndToStatusOrderByCreatedAtDesc(orderIds, OrderStatus.CANCELLED)
+                .forEach(entry -> cancellations.putIfAbsent(entry.getOrderId(), entry));
+        Map<UUID, ShipmentReturnResponse> shipments = orderOutbox.shipmentReturns(cancellations.values().stream()
+                .filter(OrderQueryService::cancelledInTransit).map(OrderStatusHistory::getOrderId).toList());
+        return orderRepository.findAllById(orderIds).stream()
+                .map(order -> new OrderRefundStateResponse(order.getId(), order.getStatus(),
+                        refundEligible(order, cancellations.get(order.getId()), shipments.get(order.getId()))))
+                .toList();
     }
 
     @Transactional(readOnly = true)
     public OrderStatusResponse getStatus(UUID orderId, UUID customerId) {
         Order order = findOwnedOrder(orderId, customerId);
-        return orderMapper.toStatusResponse(order, cancellationReason(order));
+        return orderMapper.toStatusResponse(order, cancellationOf(order).map(OrderStatusHistory::getReason).orElse(null));
     }
 
     private static int pageSize(Integer limit) {
@@ -124,12 +149,22 @@ public class OrderQueryService {
         return orderRepository.findByIdAndCustomerId(orderId, customerId).orElseThrow(() -> new ResourceNotFoundException("Order", orderId));
     }
 
-    /** Why the order was cancelled, for the customer to read; null when it is not cancelled or no reason was given. */
-    private String cancellationReason(Order order) {
+    private Optional<OrderStatusHistory> cancellationOf(Order order) {
         if (order.getStatus() != OrderStatus.CANCELLED) {
-            return null;
+            return Optional.empty();
         }
-        return historyRepository.findFirstByOrderIdAndToStatusOrderByCreatedAtDesc(order.getId(), OrderStatus.CANCELLED)
-                .map(OrderStatusHistory::getReason).orElse(null);
+        return historyRepository.findFirstByOrderIdAndToStatusOrderByCreatedAtDesc(order.getId(), OrderStatus.CANCELLED);
+    }
+
+    private static boolean cancelledInTransit(OrderStatusHistory cancellation) {
+        return cancellation != null && cancellation.getFromStatus() == OrderStatus.SHIPPING;
+    }
+
+    private static boolean refundEligible(Order order, OrderStatusHistory cancellation, ShipmentReturnResponse shipment) {
+        if (order.getStatus() != OrderStatus.CANCELLED || cancellation == null || cancellation.getFromStatus() == null) {
+            return false;
+        }
+        return BEFORE_SHIPPING.contains(cancellation.getFromStatus())
+                || cancelledInTransit(cancellation) && shipment != null && shipment.returnedAt() != null;
     }
 }

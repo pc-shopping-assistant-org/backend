@@ -13,4 +13,6 @@ public interface OrderStatusHistoryRepository extends JpaRepository<OrderStatusH
     List<OrderStatusHistory> findByOrderIdOrderByCreatedAtAsc(UUID orderId);
 
     Optional<OrderStatusHistory> findFirstByOrderIdAndToStatusOrderByCreatedAtDesc(UUID orderId, OrderStatus toStatus);
+
+    List<OrderStatusHistory> findByOrderIdInAndToStatusOrderByCreatedAtDesc(List<UUID> orderIds, OrderStatus toStatus);
 }
