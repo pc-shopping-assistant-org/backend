@@ -16,6 +16,8 @@ public enum OrderErrorCode implements ErrorCode {
     INSUFFICIENT_STOCK(HttpStatus.CONFLICT, "One or more items do not have enough stock"),
     VARIANT_NOT_AVAILABLE(HttpStatus.CONFLICT, "One or more items are no longer available"),
     ORDER_NOT_CANCELLABLE(HttpStatus.CONFLICT, "Order cannot be cancelled in its current status"),
+    SHIPMENT_RETURN_NOT_REQUIRED(HttpStatus.CONFLICT, "The order has no cancelled shipment to receive"),
+    INVALID_SHIPMENT_RETURN_QUANTITIES(HttpStatus.BAD_REQUEST, "Enter valid received and sellable quantities for every order line"),
     INVALID_ORDER_STATUS_TRANSITION(HttpStatus.CONFLICT, "Order status transition is invalid");
 
     private final HttpStatus httpStatus;

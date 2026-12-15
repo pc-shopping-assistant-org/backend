@@ -12,6 +12,7 @@ public record PaymentResponse(
         Long amount,
         PaymentStatus status,
         Instant paidAt,
-        Instant createdAt
+        Instant createdAt,
+        Instant refundedAt
 ) {
 }

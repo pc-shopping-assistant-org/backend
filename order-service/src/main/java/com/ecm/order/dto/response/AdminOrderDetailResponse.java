@@ -26,6 +26,7 @@ public record AdminOrderDetailResponse(
         List<PaymentResponse> payments,
         List<OrderStatusHistoryResponse> statusHistory,
         Instant createdAt,
-        Instant deliveredAt
+        Instant deliveredAt,
+        ShipmentReturnResponse shipmentReturn
 ) {
 }

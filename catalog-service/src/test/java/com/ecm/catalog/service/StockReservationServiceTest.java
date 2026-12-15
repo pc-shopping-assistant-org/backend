@@ -1,5 +1,6 @@
 package com.ecm.catalog.service;
 
+import com.ecm.catalog.config.RabbitConfig;
 import com.ecm.catalog.entity.CatalogStatus;
 import com.ecm.catalog.entity.ProductVariant;
 import com.ecm.catalog.messaging.rabbitmq.command.ReleaseStockCommand;
@@ -9,7 +10,9 @@ import com.ecm.catalog.repository.ProductVariantRepository;
 import com.ecm.catalog.repository.OutboxEventRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.amqp.core.MessageBuilder;
 
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -52,6 +55,27 @@ class StockReservationServiceTest {
 
     private static ReleaseStockCommand release(StockItem... items) {
         return new ReleaseStockCommand(UUID.randomUUID(), ORDER_ID, List.of(items));
+    }
+
+    @Test
+    void theStockConsumerReadsAReleaseCommandWithOrderReceiptMetadata() {
+        String body = """
+                {
+                  "commandId": "00000000-0000-4000-8000-000000000001",
+                  "orderId": "%s",
+                  "items": [{"productVariantId": "%s", "quantity": 1}],
+                  "shipmentReceipt": {"employeeId": "00000000-0000-4000-8000-000000000002", "items": []}
+                }
+                """.formatted(ORDER_ID, VARIANT_A);
+        var message = MessageBuilder.withBody(body.getBytes(StandardCharsets.UTF_8))
+                .setContentType("application/json")
+                .setHeader("__TypeId__", "ReleaseStockCommand")
+                .build();
+
+        ReleaseStockCommand command = (ReleaseStockCommand) new RabbitConfig().jsonMessageConverter().fromMessage(message);
+
+        assertEquals(ORDER_ID, command.orderId());
+        assertEquals(List.of(new StockItem(VARIANT_A, 1)), command.items());
     }
 
     @Test

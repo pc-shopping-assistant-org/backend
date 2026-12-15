@@ -9,6 +9,9 @@ import com.ecm.order.dto.response.AdminOrderDetailResponse;
 import com.ecm.order.dto.response.AdminOrderSummaryResponse;
 import com.ecm.order.entity.Order;
 import com.ecm.order.entity.OrderItem;
+import com.ecm.order.entity.OrderStatus;
+import com.ecm.order.entity.OrderStatusHistory;
+import com.ecm.order.helper.OrderOutbox;
 import com.ecm.order.helper.PaymentLookup;
 import com.ecm.order.mapper.OrderMapper;
 import com.ecm.order.repository.OrderItemRepository;
@@ -40,6 +43,7 @@ public class AdminOrderQueryService {
     private final OrderItemRepository orderItemRepository;
     private final OrderStatusHistoryRepository historyRepository;
     private final PaymentLookup paymentLookup;
+    private final OrderOutbox orderOutbox;
     private final OrderMapper orderMapper;
 
     /** The orders of every customer, newest first (UC-ADM-ORD-001). */
@@ -71,7 +75,12 @@ public class AdminOrderQueryService {
     @Transactional(readOnly = true)
     public AdminOrderDetailResponse getOrderDetail(UUID orderId, String bearerToken) {
         Order order = orderRepository.findById(orderId).orElseThrow(() -> new ResourceNotFoundException("Order", orderId));
+        List<OrderStatusHistory> history = historyRepository.findByOrderIdOrderByCreatedAtAsc(orderId);
+        boolean cancelledInTransit = order.getStatus() == OrderStatus.CANCELLED && history.reversed().stream()
+                .filter(change -> change.getToStatus() == OrderStatus.CANCELLED).findFirst()
+                .filter(change -> change.getFromStatus() == OrderStatus.SHIPPING).isPresent();
         return orderMapper.toAdminDetail(order, orderItemRepository.findByOrderId(orderId),
-                paymentLookup.forOrder(orderId, bearerToken), historyRepository.findByOrderIdOrderByCreatedAtAsc(orderId));
+                paymentLookup.forOrder(orderId, bearerToken), history,
+                cancelledInTransit ? orderOutbox.shipmentReturn(orderId) : null);
     }
 }

@@ -2,10 +2,12 @@ package com.ecm.payment.service;
 
 import com.ecm.common.exception.BusinessException;
 import com.ecm.common.exception.CommonErrorCode;
+import com.ecm.common.exception.ExternalServiceException;
 import com.ecm.common.exception.InvalidStateException;
 import com.ecm.common.exception.ResourceNotFoundException;
 import com.ecm.common.response.PageResponse;
 import com.ecm.payment.client.IdentityServiceClient;
+import com.ecm.payment.client.OrderRefundClient;
 import com.ecm.payment.dto.request.AdminPaymentSearchRequest;
 import com.ecm.payment.dto.request.PaymentWebhookRequest;
 import com.ecm.payment.dto.response.AdminPaymentMethodResponse;
@@ -22,6 +24,7 @@ import com.ecm.payment.mapper.PaymentMapper;
 import com.ecm.payment.dto.request.CreatePaymentRequest;
 import com.ecm.payment.repository.PaymentMethodRepository;
 import com.ecm.payment.repository.PaymentRepository;
+import feign.FeignException;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Page;
@@ -34,9 +37,12 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 @Service
 @RequiredArgsConstructor
@@ -52,6 +58,7 @@ public class PaymentService {
     private final PaymentMethodRepository paymentMethodRepository;
     private final PaymentOutbox paymentOutbox;
     private final IdentityServiceClient identityServiceClient;
+    private final OrderRefundClient orderRefundClient;
     private final PaymentMapper paymentMapper;
 
     @Transactional(readOnly = true)
@@ -145,19 +152,25 @@ public class PaymentService {
                 filter.transactionCode() == null ? "" : filter.transactionCode().trim(),
                 filter.createdFrom() == null ? Instant.EPOCH : filter.createdFrom(),
                 filter.createdTo() == null ? NO_UPPER_BOUND : filter.createdTo(), pageable);
-        return PageResponse.of(payments.map(paymentMapper::toAdminResponse));
+        Map<UUID, OrderRefundClient.RefundState> orderStates = refundStates(payments.getContent().stream()
+                .map(Payment::getOrderId).distinct().toList(), bearerToken);
+        return PageResponse.of(payments.map(payment -> {
+            var orderState = orderStates.get(payment.getOrderId());
+            return paymentMapper.toAdminResponse(payment,
+                    payment.getStatus() == PaymentStatus.PAID && orderState != null && orderState.refundEligible(),
+                    orderState == null ? null : orderState.orderStatus());
+        }));
     }
 
-    /**
-     * What an employee may set by hand (UC-ADM-PAY-002): mark a cash-on-delivery payment as paid when the cash is
-     * collected, or mark a paid payment as refunded once the money went back to the customer. An online payment is
-     * paid or failed only by the gateway, so the two never disagree.
-     */
+    /** Records cash collected at delivery or a refund after the shop has returned the money. */
     @Transactional
-    public AdminPaymentResponse updateStatus(UUID paymentId, PaymentStatus status, UUID employeeId) {
+    public AdminPaymentResponse updateStatus(UUID paymentId, PaymentStatus status, UUID employeeId, String bearerToken) {
         // 1. Lock the payment so a webhook or an order cancellation cannot change it meanwhile
         Payment payment = paymentRepository.findByIdForUpdate(paymentId)
                 .orElseThrow(() -> new ResourceNotFoundException("Payment", paymentId));
+        if (status == PaymentStatus.REFUNDED && payment.getStatus() == PaymentStatus.REFUNDED) {
+            return paymentMapper.toAdminResponse(payment, false, null);
+        }
 
         // 2. Only these two changes are the shop's to make
         boolean cashCollected = payment.getStatus() == PaymentStatus.PENDING && status == PaymentStatus.PAID
@@ -165,6 +178,14 @@ public class PaymentService {
         boolean refunded = payment.getStatus() == PaymentStatus.PAID && status == PaymentStatus.REFUNDED;
         if (!cashCollected && !refunded) {
             throw new BusinessException(PaymentErrorCode.PAYMENT_STATUS_NOT_EDITABLE);
+        }
+        String orderStatus = null;
+        if (refunded) {
+            var orderState = refundStates(List.of(payment.getOrderId()), bearerToken).get(payment.getOrderId());
+            if (orderState == null || !orderState.refundEligible()) {
+                throw new BusinessException(PaymentErrorCode.REFUND_NOT_ELIGIBLE);
+            }
+            orderStatus = orderState.orderStatus();
         }
 
         // 3. Apply it, recording who did
@@ -174,7 +195,7 @@ public class PaymentService {
             payment.setPaidAt(Instant.now());
         }
         try {
-            return paymentMapper.toAdminResponse(paymentRepository.saveAndFlush(payment));
+            return paymentMapper.toAdminResponse(paymentRepository.saveAndFlush(payment), false, orderStatus);
         } catch (DataIntegrityViolationException ex) {
             // The order already has another paid payment
             throw new BusinessException(PaymentErrorCode.PAYMENT_STATUS_NOT_EDITABLE, PaymentErrorCode.PAYMENT_STATUS_NOT_EDITABLE.getDefaultMessage(), ex);
@@ -202,6 +223,18 @@ public class PaymentService {
     public void cancelPendingPayments(UUID orderId) {
         paymentRepository.findByOrderIdAndStatus(orderId, PaymentStatus.PENDING)
                 .forEach(payment -> payment.setStatus(PaymentStatus.CANCELLED));
+    }
+
+    private Map<UUID, OrderRefundClient.RefundState> refundStates(List<UUID> orderIds, String bearerToken) {
+        if (orderIds.isEmpty()) {
+            return Map.of();
+        }
+        try {
+            return orderRefundClient.getRefundStates(new OrderRefundClient.OrderIds(orderIds), bearerToken).getData().stream()
+                    .collect(Collectors.toMap(OrderRefundClient.RefundState::orderId, Function.identity()));
+        } catch (FeignException ex) {
+            throw new ExternalServiceException("order-service", "Could not verify refund eligibility", ex);
+        }
     }
 
     /** Null when the search is not narrowed by customer. */

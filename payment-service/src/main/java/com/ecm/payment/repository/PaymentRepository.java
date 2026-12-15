@@ -27,7 +27,12 @@ public interface PaymentRepository extends JpaRepository<Payment, UUID> {
 
     boolean existsByProviderTransactionCodeAndIdNot(String providerTransactionCode, UUID id);
 
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
     List<Payment> findByOrderIdAndStatus(UUID orderId, PaymentStatus status);
+
+    @Query("SELECT COALESCE(SUM(p.amount), 0L) FROM Payment p WHERE p.status = com.ecm.payment.entity.PaymentStatus.REFUNDED " +
+            "AND p.updatedAt >= :from AND p.updatedAt < :to")
+    long sumRefundedAmount(@Param("from") Instant from, @Param("to") Instant to);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT p FROM Payment p WHERE p.id = :id")

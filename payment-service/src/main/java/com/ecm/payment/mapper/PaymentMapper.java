@@ -8,6 +8,7 @@ import com.ecm.payment.dto.response.PaymentResponse;
 import com.ecm.payment.entity.Payment;
 import com.ecm.payment.entity.PaymentMethod;
 import org.mapstruct.Mapper;
+import org.mapstruct.Mapping;
 
 import java.util.List;
 
@@ -16,11 +17,14 @@ public interface PaymentMapper {
 
     Payment toEntity(CreatePaymentRequest request);
 
+    @Mapping(target = "refundedAt", expression = "java(payment.getStatus() == com.ecm.payment.entity.PaymentStatus.REFUNDED ? payment.getUpdatedAt() : null)")
     PaymentResponse toResponse(Payment payment);
 
     List<PaymentResponse> toResponseList(List<Payment> payments);
 
-    AdminPaymentResponse toAdminResponse(Payment payment);
+    @Mapping(target = "refundedAt", expression = "java(payment.getStatus() == com.ecm.payment.entity.PaymentStatus.REFUNDED ? payment.getUpdatedAt() : null)")
+    @Mapping(target = "refundedAmount", expression = "java(payment.getStatus() == com.ecm.payment.entity.PaymentStatus.REFUNDED ? payment.getAmount() : null)")
+    AdminPaymentResponse toAdminResponse(Payment payment, boolean refundPending, String orderStatus);
 
     AdminPaymentMethodResponse toAdminMethodResponse(PaymentMethod method);
 
