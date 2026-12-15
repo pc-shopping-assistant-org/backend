@@ -6,6 +6,7 @@ import com.ecm.order.dto.request.CancelOrderRequest;
 import com.ecm.order.dto.request.CreateOrderRequest;
 import com.ecm.order.dto.response.CursorPageResponse;
 import com.ecm.order.dto.response.OrderDetailResponse;
+import com.ecm.order.dto.response.OrderRefundStateResponse;
 import com.ecm.order.dto.response.OrderStatusResponse;
 import com.ecm.order.dto.response.OrderSummaryResponse;
 import com.ecm.order.entity.OrderStatus;
@@ -29,6 +30,8 @@ import org.springframework.web.bind.annotation.RestController;
 
 import com.ecm.common.response.PageResponse;
 import com.ecm.order.dto.request.AdminCancelOrderRequest;
+import com.ecm.order.dto.request.ReceiveCancelledShipmentRequest;
+import com.ecm.order.dto.request.RefundEligibilityRequest;
 import com.ecm.order.dto.request.AdminInvoiceSearchRequest;
 import com.ecm.order.dto.request.AdminOrderSearchRequest;
 import com.ecm.order.dto.request.UpdateOrderStatusRequest;
@@ -39,6 +42,7 @@ import com.ecm.order.dto.response.InvoiceSummaryResponse;
 import com.ecm.order.util.CurrentCustomer;
 import org.springframework.web.bind.annotation.ModelAttribute;
 import org.springframework.web.bind.annotation.PatchMapping;
+import java.util.List;
 import java.util.UUID;
 
 /** Orders: the logged-in customer's own, and under {@code /orders/admin} those of every customer for the shop. */
@@ -117,6 +121,11 @@ public class OrderController {
         return ApiResponse.success(adminOrderQueryService.getOrderDetail(orderId, CurrentUser.bearerToken(authentication)));
     }
 
+    @PostMapping("/admin/refund-eligibility")
+    public ApiResponse<List<OrderRefundStateResponse>> getRefundEligibility(@Valid @RequestBody RefundEligibilityRequest request) {
+        return ApiResponse.success(orderQueryService.refundStates(request.orderIds()));
+    }
+
     @PatchMapping("/admin/{orderId}/status")
     public ApiResponse<OrderStatusResponse> updateStatus(@PathVariable UUID orderId, @Valid @RequestBody UpdateOrderStatusRequest request,
                                                          Authentication authentication) {
@@ -127,6 +136,14 @@ public class OrderController {
     public ApiResponse<OrderStatusResponse> cancelOrder(@PathVariable UUID orderId, @Valid @RequestBody AdminCancelOrderRequest request,
                                                         Authentication authentication) {
         return ApiResponse.success(orderService.cancelByEmployee(orderId, CurrentUser.accountId(authentication), request.reason()));
+    }
+
+    @PostMapping("/admin/{orderId}/receive-cancelled-shipment")
+    public ApiResponse<Void> receiveCancelledShipment(@PathVariable UUID orderId,
+                                                       @Valid @RequestBody ReceiveCancelledShipmentRequest request,
+                                                       Authentication authentication) {
+        orderService.receiveCancelledShipment(orderId, CurrentUser.requireAccountId(authentication), request);
+        return ApiResponse.success(null);
     }
 
 }

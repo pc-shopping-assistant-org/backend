@@ -6,6 +6,7 @@ import com.ecm.common.exception.ResourceNotFoundException;
 import com.ecm.common.response.ApiResponse;
 import com.ecm.common.response.PageResponse;
 import com.ecm.payment.client.IdentityServiceClient;
+import com.ecm.payment.client.OrderRefundClient;
 import com.ecm.payment.dto.request.AdminPaymentSearchRequest;
 import com.ecm.payment.dto.request.CreatePaymentRequest;
 import com.ecm.payment.dto.response.PaymentResponse;
@@ -63,6 +64,7 @@ class PaymentServiceTest {
     private PaymentMethodRepository methodRepository;
     private OutboxEventRepository outboxRepository;
     private IdentityServiceClient identityClient;
+    private OrderRefundClient orderRefundClient;
     private PaymentService service;
 
     @BeforeEach
@@ -71,12 +73,17 @@ class PaymentServiceTest {
         methodRepository = mock(PaymentMethodRepository.class);
         outboxRepository = mock(OutboxEventRepository.class);
         identityClient = mock(IdentityServiceClient.class);
+        orderRefundClient = mock(OrderRefundClient.class);
         service = new PaymentService(paymentRepository, methodRepository, new PaymentOutbox(outboxRepository, new ObjectMapper()), identityClient,
-                Mappers.getMapper(PaymentMapper.class));
+                orderRefundClient, Mappers.getMapper(PaymentMapper.class));
         when(methodRepository.findById(COD_METHOD)).thenReturn(Optional.of(PaymentMethod.builder().id(COD_METHOD).code("COD").build()));
         when(methodRepository.findById(CARD_METHOD)).thenReturn(Optional.of(PaymentMethod.builder().id(CARD_METHOD).code("ONLINE_CARD").build()));
         when(paymentRepository.save(any(Payment.class))).thenAnswer(call -> call.getArgument(0));
-        when(paymentRepository.saveAndFlush(any(Payment.class))).thenAnswer(call -> call.getArgument(0));
+        when(paymentRepository.saveAndFlush(any(Payment.class))).thenAnswer(call -> {
+            Payment payment = call.getArgument(0);
+            payment.setUpdatedAt(Instant.now());
+            return payment;
+        });
     }
 
     private Payment payment(UUID method, PaymentStatus status) {
@@ -189,10 +196,41 @@ class PaymentServiceTest {
     // ---- UC-ADM-PAY-002 status by hand ----
 
     @Test
+    void aPaidTransactionForAnEligibleCancelledOrderAutomaticallyShowsRefundPending() {
+        UUID otherOrder = UUID.randomUUID();
+        searchReturns(payment(CARD_METHOD, PaymentStatus.PAID),
+                Payment.builder().orderId(ORDER_ID).status(PaymentStatus.PENDING).build(),
+                Payment.builder().orderId(otherOrder).status(PaymentStatus.PAID).build());
+        var lookup = new OrderRefundClient.OrderIds(List.of(ORDER_ID, otherOrder));
+        when(orderRefundClient.getRefundStates(lookup, TOKEN)).thenReturn(ApiResponse.success(List.of(
+                new OrderRefundClient.RefundState(ORDER_ID, "CANCELLED", true),
+                new OrderRefundClient.RefundState(otherOrder, "COMPLETED", false))));
+
+        var page = service.searchPayments(filter(null, null, null, null, null), 0, 20, TOKEN);
+
+        assertEquals(List.of(true, false, false), page.getContent().stream().map(AdminPaymentResponse::refundPending).toList());
+        assertEquals(List.of("CANCELLED", "CANCELLED", "COMPLETED"),
+                page.getContent().stream().map(AdminPaymentResponse::orderStatus).toList());
+        verify(orderRefundClient).getRefundStates(lookup, TOKEN);
+        verifyNoInteractions(outboxRepository);
+    }
+
+    @Test
+    void staffCannotRecordARefundWhileTheOrderIsIneligible() {
+        Payment payment = payment(CARD_METHOD, PaymentStatus.PAID);
+        when(orderRefundClient.getRefundStates(new OrderRefundClient.OrderIds(List.of(ORDER_ID)), TOKEN))
+                .thenReturn(ApiResponse.success(List.of(new OrderRefundClient.RefundState(ORDER_ID, "SHIPPING", false))));
+
+        assertThrows(BusinessException.class, () -> service.updateStatus(PAYMENT_ID, PaymentStatus.REFUNDED, EMPLOYEE, TOKEN));
+        assertEquals(PaymentStatus.PAID, payment.getStatus());
+        assertNull(payment.getUpdatedAt());
+    }
+
+    @Test
     void theShopMarksACashOnDeliveryPaymentPaidWhenTheCashIsCollected() {
         Payment payment = payment(COD_METHOD, PaymentStatus.PENDING);
 
-        AdminPaymentResponse response = service.updateStatus(PAYMENT_ID, PaymentStatus.PAID, EMPLOYEE);
+        AdminPaymentResponse response = service.updateStatus(PAYMENT_ID, PaymentStatus.PAID, EMPLOYEE, TOKEN);
 
         assertEquals(PaymentStatus.PAID, response.status());
         assertNotNull(payment.getPaidAt());
@@ -201,49 +239,60 @@ class PaymentServiceTest {
 
     @Test
     void theShopMarksAPaidPaymentRefundedOfAnyMethodAndKeepsWhenItWasPaid() {
+        when(orderRefundClient.getRefundStates(new OrderRefundClient.OrderIds(List.of(ORDER_ID)), TOKEN))
+                .thenReturn(ApiResponse.success(List.of(new OrderRefundClient.RefundState(ORDER_ID, "CANCELLED", true))));
         for (UUID method : List.of(COD_METHOD, CARD_METHOD)) {
             Payment payment = payment(method, PaymentStatus.PAID);
             Instant paidAt = Instant.parse("2026-01-01T00:00:00Z");
             payment.setPaidAt(paidAt);
 
-            assertEquals(PaymentStatus.REFUNDED, service.updateStatus(PAYMENT_ID, PaymentStatus.REFUNDED, EMPLOYEE).status());
+            AdminPaymentResponse refunded = service.updateStatus(PAYMENT_ID, PaymentStatus.REFUNDED, EMPLOYEE, TOKEN);
+
+            assertEquals(PaymentStatus.REFUNDED, refunded.status());
+            assertEquals(payment.getAmount(), refunded.refundedAmount());
+            assertNotNull(refunded.refundedAt());
+            var retry = service.updateStatus(PAYMENT_ID, PaymentStatus.REFUNDED, UUID.randomUUID(), TOKEN);
+            assertEquals(refunded.refundedAt(), retry.refundedAt());
+            assertEquals(refunded.refundedAmount(), retry.refundedAmount());
             assertEquals(paidAt, payment.getPaidAt());
             assertEquals(EMPLOYEE, payment.getUpdatedBy());
         }
+        verifyNoInteractions(outboxRepository);
     }
 
     @Test
     void theShopCannotMarkAnOnlinePaymentPaidByHand() {
         Payment payment = payment(CARD_METHOD, PaymentStatus.PENDING);
 
-        assertThrows(BusinessException.class, () -> service.updateStatus(PAYMENT_ID, PaymentStatus.PAID, EMPLOYEE));
+        assertThrows(BusinessException.class, () -> service.updateStatus(PAYMENT_ID, PaymentStatus.PAID, EMPLOYEE, TOKEN));
         assertEquals(PaymentStatus.PENDING, payment.getStatus());
     }
 
     @Test
     void everythingElseIsRejected() {
+        when(orderRefundClient.getRefundStates(new OrderRefundClient.OrderIds(List.of(ORDER_ID)), TOKEN))
+                .thenReturn(ApiResponse.success(List.of()));
         for (PaymentStatus from : PaymentStatus.values()) {
             for (PaymentStatus to : PaymentStatus.values()) {
-                boolean refund = from == PaymentStatus.PAID && to == PaymentStatus.REFUNDED;
-                if (refund) {
+                if (from == PaymentStatus.REFUNDED && to == PaymentStatus.REFUNDED) {
                     continue;
                 }
-                // a cash-on-delivery PENDING to PAID is the other allowed change; the online method allows none
+                // This online payment belongs to an ineligible order, so no manual transition is allowed.
                 payment(CARD_METHOD, from);
-                assertThrows(BusinessException.class, () -> service.updateStatus(PAYMENT_ID, to, EMPLOYEE), from + " to " + to);
+                assertThrows(BusinessException.class, () -> service.updateStatus(PAYMENT_ID, to, EMPLOYEE, TOKEN), from + " to " + to);
             }
         }
         payment(COD_METHOD, PaymentStatus.FAILED);
-        assertThrows(BusinessException.class, () -> service.updateStatus(PAYMENT_ID, PaymentStatus.PAID, EMPLOYEE));
+        assertThrows(BusinessException.class, () -> service.updateStatus(PAYMENT_ID, PaymentStatus.PAID, EMPLOYEE, TOKEN));
         payment(COD_METHOD, PaymentStatus.PENDING);
-        assertThrows(BusinessException.class, () -> service.updateStatus(PAYMENT_ID, PaymentStatus.REFUNDED, EMPLOYEE));
+        assertThrows(BusinessException.class, () -> service.updateStatus(PAYMENT_ID, PaymentStatus.REFUNDED, EMPLOYEE, TOKEN));
     }
 
     @Test
     void anUnknownPaymentIsNotFound() {
         when(paymentRepository.findByIdForUpdate(PAYMENT_ID)).thenReturn(Optional.empty());
 
-        assertThrows(ResourceNotFoundException.class, () -> service.updateStatus(PAYMENT_ID, PaymentStatus.PAID, EMPLOYEE));
+        assertThrows(ResourceNotFoundException.class, () -> service.updateStatus(PAYMENT_ID, PaymentStatus.PAID, EMPLOYEE, TOKEN));
     }
 
     // ---- UC-ADM-PAY-003 search ----
@@ -259,7 +308,9 @@ class PaymentServiceTest {
 
     @Test
     void withoutFiltersEveryPaymentIsSearched() {
-        searchReturns(Payment.builder().id(PAYMENT_ID).customerId(CUSTOMER).status(PaymentStatus.PAID).build());
+        searchReturns(Payment.builder().id(PAYMENT_ID).customerId(CUSTOMER).orderId(ORDER_ID).status(PaymentStatus.PAID).build());
+        when(orderRefundClient.getRefundStates(new OrderRefundClient.OrderIds(List.of(ORDER_ID)), TOKEN))
+                .thenReturn(ApiResponse.success(List.of()));
 
         PageResponse<AdminPaymentResponse> page = service.searchPayments(filter(null, null, null, null, null), 0, 20, TOKEN);
 

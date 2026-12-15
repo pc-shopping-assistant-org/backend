@@ -9,7 +9,9 @@ import com.ecm.payment.dto.request.PaymentWebhookRequest;
 import com.ecm.payment.dto.request.UpdatePaymentStatusRequest;
 import com.ecm.payment.dto.response.AdminPaymentResponse;
 import com.ecm.payment.dto.response.PaymentResponse;
+import com.ecm.payment.dto.response.RefundSummaryResponse;
 import com.ecm.payment.service.PaymentService;
+import com.ecm.payment.service.RefundStatisticsService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
@@ -36,6 +38,7 @@ public class PaymentController {
     private static final String EMPLOYEE_ROLE = "EMPLOYEE";
 
     private final PaymentService paymentService;
+    private final RefundStatisticsService refundStatisticsService;
 
     /**
      * Called by order-service right after stock is reserved (saga step).
@@ -75,6 +78,12 @@ public class PaymentController {
     @PatchMapping("/admin/{id}/status")
     public ApiResponse<AdminPaymentResponse> updateStatus(@PathVariable UUID id, @Valid @RequestBody UpdatePaymentStatusRequest request,
                                                           Authentication authentication) {
-        return ApiResponse.success(paymentService.updateStatus(id, request.status(), CurrentUser.accountId(authentication)));
+        return ApiResponse.success(paymentService.updateStatus(id, request.status(),
+                CurrentUser.requireAccountId(authentication), CurrentUser.bearerToken(authentication)));
+    }
+
+    @GetMapping("/admin/refund-summary")
+    public ApiResponse<RefundSummaryResponse> getRefundSummary() {
+        return ApiResponse.success(refundStatisticsService.getSummary());
     }
 }

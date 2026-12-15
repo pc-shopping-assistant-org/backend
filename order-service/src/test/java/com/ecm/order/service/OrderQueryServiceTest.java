@@ -9,10 +9,13 @@ import com.ecm.order.dto.response.CursorPageResponse;
 import com.ecm.order.dto.response.OrderDetailResponse;
 import com.ecm.order.dto.response.OrderSummaryResponse;
 import com.ecm.order.dto.response.PaymentResponse;
+import com.ecm.order.dto.response.OrderRefundStateResponse;
+import com.ecm.order.dto.response.ShipmentReturnResponse;
 import com.ecm.order.entity.Order;
 import com.ecm.order.entity.OrderItem;
 import com.ecm.order.entity.OrderStatus;
 import com.ecm.order.helper.PaymentLookup;
+import com.ecm.order.helper.OrderOutbox;
 import com.ecm.order.mapper.OrderMapper;
 import com.ecm.order.repository.OrderItemRepository;
 import com.ecm.order.repository.OrderRepository;
@@ -36,6 +39,7 @@ import com.ecm.order.dto.request.AdminInvoiceSearchRequest;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -65,6 +69,7 @@ class OrderQueryServiceTest {
     private OrderItemRepository orderItemRepository;
     private PaymentServiceClient paymentClient;
     private OrderStatusHistoryRepository historyRepository;
+    private OrderOutbox orderOutbox;
     private OrderQueryService service;
 
     @BeforeEach
@@ -73,8 +78,9 @@ class OrderQueryServiceTest {
         orderItemRepository = mock(OrderItemRepository.class);
         paymentClient = mock(PaymentServiceClient.class);
         historyRepository = mock(OrderStatusHistoryRepository.class);
+        orderOutbox = mock(OrderOutbox.class);
         service = new OrderQueryService(orderRepository, orderItemRepository, historyRepository, new PaymentLookup(paymentClient),
-                Mappers.getMapper(OrderMapper.class));
+                orderOutbox, Mappers.getMapper(OrderMapper.class));
         when(orderItemRepository.findByOrderIdIn(anyCollection())).thenReturn(List.of());
     }
 
@@ -283,11 +289,43 @@ class OrderQueryServiceTest {
     }
 
     @Test
+    void refundEligibilityUsesTheStatusImmediatelyBeforeCancellation() {
+        Order cancelled = order(ORDER_ID, Instant.now());
+        cancelled.setStatus(OrderStatus.CANCELLED);
+        List<UUID> ids = List.of(ORDER_ID);
+        when(orderRepository.findAllById(ids)).thenReturn(List.of(cancelled));
+        when(historyRepository.findByOrderIdInAndToStatusOrderByCreatedAtDesc(ids, OrderStatus.CANCELLED))
+                .thenReturn(List.of(OrderStatusHistory.builder().orderId(ORDER_ID).fromStatus(OrderStatus.CONFIRMED).build()),
+                        List.of(OrderStatusHistory.builder().orderId(ORDER_ID).fromStatus(OrderStatus.SHIPPING).build()),
+                        List.of());
+
+        assertEquals(List.of(new OrderRefundStateResponse(ORDER_ID, OrderStatus.CANCELLED, true)), service.refundStates(ids));
+        assertFalse(service.refundStates(ids).getFirst().refundEligible());
+        assertFalse(service.refundStates(ids).getFirst().refundEligible());
+        org.mockito.Mockito.verifyNoInteractions(paymentClient);
+    }
+
+    @Test
+    void aShipmentCancelledInTransitIsEligibleOnlyAfterItsReturnWasRecorded() {
+        Order cancelled = order(ORDER_ID, Instant.now());
+        cancelled.setStatus(OrderStatus.CANCELLED);
+        List<UUID> ids = List.of(ORDER_ID);
+        when(orderRepository.findAllById(ids)).thenReturn(List.of(cancelled));
+        when(historyRepository.findByOrderIdInAndToStatusOrderByCreatedAtDesc(ids, OrderStatus.CANCELLED))
+                .thenReturn(List.of(OrderStatusHistory.builder().orderId(ORDER_ID).fromStatus(OrderStatus.SHIPPING).build()));
+
+        when(orderOutbox.shipmentReturns(ids)).thenReturn(Map.of(ORDER_ID, new ShipmentReturnResponse(null, null, List.of())),
+                Map.of(ORDER_ID, new ShipmentReturnResponse(Instant.now(), CUSTOMER, List.of())));
+        assertFalse(service.refundStates(ids).getFirst().refundEligible());
+        assertTrue(service.refundStates(ids).getFirst().refundEligible());
+    }
+
+    @Test
     void detailShowsTheSnapshotLinesAndThePaymentAttempts() {
         when(orderRepository.findByIdAndCustomerId(ORDER_ID, CUSTOMER)).thenReturn(Optional.of(order(ORDER_ID, Instant.now())));
         when(orderItemRepository.findByOrderId(ORDER_ID)).thenReturn(List.of(OrderItem.builder().id(UUID.randomUUID()).orderId(ORDER_ID)
                 .productName("RAM Kit").sku("SKU-1").variantLabel("Color: Blue").quantity(2).unitPrice(500L).discountAmount(100L).build()));
-        PaymentResponse attempt = new PaymentResponse(UUID.randomUUID(), ORDER_ID, UUID.randomUUID(), 100L, "PENDING", null, Instant.now());
+        PaymentResponse attempt = new PaymentResponse(UUID.randomUUID(), ORDER_ID, UUID.randomUUID(), 100L, "PENDING", null, Instant.now(), null);
         when(paymentClient.getPaymentsByOrder(ORDER_ID, TOKEN)).thenReturn(ApiResponse.success(List.of(attempt)));
 
         OrderDetailResponse detail = service.getDetail(ORDER_ID, CUSTOMER, TOKEN);

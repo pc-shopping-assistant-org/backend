@@ -12,6 +12,7 @@ public record OrderDetailResponse(
         String invoiceNumber,
         OrderStatus status,
         String cancellationReason,
+        boolean refundEligible,
         String recipientName,
         String recipientPhone,
         String deliveryAddress,
@@ -25,6 +26,8 @@ public record OrderDetailResponse(
         Long totalAmount,
         List<PaymentResponse> payments,
         Instant createdAt,
-        Instant deliveredAt
+        Instant deliveredAt,
+        boolean shipmentReturnRequired,
+        Instant shipmentReturnedAt
 ) {
 }

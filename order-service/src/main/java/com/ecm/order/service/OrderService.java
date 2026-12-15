@@ -2,6 +2,7 @@ package com.ecm.order.service;
 
 import com.ecm.common.exception.BusinessException;
 import com.ecm.common.exception.ResourceNotFoundException;
+import com.ecm.order.dto.request.ReceiveCancelledShipmentRequest;
 import com.ecm.order.dto.response.OrderDetailResponse;
 import com.ecm.order.dto.response.OrderStatusResponse;
 import com.ecm.order.entity.Order;
@@ -10,13 +11,18 @@ import com.ecm.order.entity.OrderStatus;
 import com.ecm.order.exception.OrderErrorCode;
 import com.ecm.order.helper.OrderOutbox;
 import com.ecm.order.mapper.OrderMapper;
+import com.ecm.order.messaging.rabbitmq.command.ReleaseStockCommand;
+import com.ecm.order.messaging.rabbitmq.command.StockItem;
 import com.ecm.order.repository.OrderItemRepository;
 import com.ecm.order.repository.OrderRepository;
+import com.ecm.order.repository.OrderStatusHistoryRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -45,6 +51,7 @@ public class OrderService {
 
     private final OrderRepository orderRepository;
     private final OrderItemRepository orderItemRepository;
+    private final OrderStatusHistoryRepository historyRepository;
     private final OrderStatusService orderStatusService;
     private final OrderOutbox orderOutbox;
     private final OrderMapper orderMapper;
@@ -59,7 +66,7 @@ public class OrderService {
         // 2. Cancel it
         String cleanReason = cleanReason(reason);
         List<OrderItem> items = cancel(order, CUSTOMER_CANCELLABLE, null, cleanReason);
-        return orderMapper.toDetail(order, items, List.of(), cleanReason);
+        return orderMapper.toDetail(order, items, List.of(), cleanReason, true, null);
     }
 
     @Transactional
@@ -71,6 +78,49 @@ public class OrderService {
         String cleanReason = cleanReason(reason);
         cancel(order, EMPLOYEE_CANCELLABLE, employeeId, cleanReason);
         return orderMapper.toStatusResponse(order, cleanReason);
+    }
+
+    @Transactional
+    public void receiveCancelledShipment(UUID orderId, UUID employeeId, ReceiveCancelledShipmentRequest request) {
+        Order order = orderRepository.findByIdForUpdate(orderId).orElseThrow(() -> new ResourceNotFoundException("Order", orderId));
+        boolean shipped = order.getStatus() == OrderStatus.CANCELLED
+                && historyRepository.findFirstByOrderIdAndToStatusOrderByCreatedAtDesc(orderId, OrderStatus.CANCELLED)
+                        .filter(change -> change.getFromStatus() == OrderStatus.SHIPPING).isPresent();
+        if (!shipped) {
+            throw new BusinessException(OrderErrorCode.SHIPMENT_RETURN_NOT_REQUIRED);
+        }
+        var shipment = orderOutbox.shipmentReturn(orderId);
+        if (shipment == null) {
+            throw new BusinessException(OrderErrorCode.SHIPMENT_RETURN_NOT_REQUIRED);
+        }
+        if (shipment.returnedAt() != null) {
+            return;
+        }
+
+        List<OrderItem> items = orderItemRepository.findByOrderId(orderId);
+        Map<UUID, ReceiveCancelledShipmentRequest.Line> receipts = new HashMap<>();
+        for (ReceiveCancelledShipmentRequest.Line line : request.items()) {
+            if (receipts.putIfAbsent(line.orderItemId(), line) != null) {
+                throw new BusinessException(OrderErrorCode.INVALID_SHIPMENT_RETURN_QUANTITIES);
+            }
+        }
+        if (receipts.size() != items.size() || receipts.values().stream().noneMatch(line -> line.receivedQuantity() > 0)) {
+            throw new BusinessException(OrderErrorCode.INVALID_SHIPMENT_RETURN_QUANTITIES);
+        }
+
+        List<StockItem> sellable = new ArrayList<>();
+        for (OrderItem item : items) {
+            ReceiveCancelledShipmentRequest.Line receipt = receipts.get(item.getId());
+            if (receipt == null || receipt.receivedQuantity() > item.getQuantity()
+                    || receipt.sellableQuantity() > receipt.receivedQuantity()) {
+                throw new BusinessException(OrderErrorCode.INVALID_SHIPMENT_RETURN_QUANTITIES);
+            }
+            if (receipt.sellableQuantity() > 0) {
+                sellable.add(new StockItem(item.getProductVariantId(), receipt.sellableQuantity()));
+            }
+        }
+
+        orderOutbox.releaseReturnedStock(order, sellable, new ReleaseStockCommand.ShipmentReceipt(employeeId, request.items()));
     }
 
     @Transactional
@@ -96,10 +146,13 @@ public class OrderService {
             throw new BusinessException(OrderErrorCode.ORDER_NOT_CANCELLABLE);
         }
 
-        // 2. Cancel it, with the history row, and queue the follow-up: give the stock back, tell the other services
+        // 2. A shipment that already left the warehouse has to come back before its stock is released.
+        boolean awaitingShipmentReturn = order.getStatus() == OrderStatus.SHIPPING;
         Order cancelled = orderStatusService.transition(order, OrderStatus.CANCELLED, changedBy, reason);
-        List<OrderItem> items = orderItemRepository.findByOrderId(order.getId());
-        orderOutbox.releaseStock(cancelled, items);
+        List<OrderItem> items = awaitingShipmentReturn ? List.of() : orderItemRepository.findByOrderId(order.getId());
+        if (!awaitingShipmentReturn) {
+            orderOutbox.releaseStock(cancelled, items);
+        }
         orderOutbox.orderCancelled(cancelled, reason);
         return items;
     }

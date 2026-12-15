@@ -13,6 +13,7 @@ import com.ecm.order.entity.Order;
 import com.ecm.order.entity.OrderItem;
 import com.ecm.order.entity.OrderStatus;
 import com.ecm.order.helper.PaymentLookup;
+import com.ecm.order.helper.OrderOutbox;
 import com.ecm.order.mapper.OrderMapper;
 import com.ecm.order.repository.OrderItemRepository;
 import com.ecm.order.repository.OrderRepository;
@@ -74,7 +75,7 @@ class AdminOrderQueryServiceTest {
         paymentClient = mock(PaymentServiceClient.class);
         historyRepository = mock(OrderStatusHistoryRepository.class);
         service = new AdminOrderQueryService(orderRepository, orderItemRepository, historyRepository, new PaymentLookup(paymentClient),
-                Mappers.getMapper(OrderMapper.class));
+                mock(OrderOutbox.class), Mappers.getMapper(OrderMapper.class));
         when(orderItemRepository.findByOrderIdIn(anyCollection())).thenReturn(List.of());
     }
 
@@ -134,7 +135,7 @@ class AdminOrderQueryServiceTest {
         when(orderRepository.findById(ORDER_ID)).thenReturn(Optional.of(order(ORDER_ID, Instant.now())));
         when(orderItemRepository.findByOrderId(ORDER_ID)).thenReturn(List.of(OrderItem.builder().id(UUID.randomUUID()).orderId(ORDER_ID)
                 .productName("RAM").quantity(2).unitPrice(500L).discountAmount(0L).build()));
-        PaymentResponse attempt = new PaymentResponse(UUID.randomUUID(), ORDER_ID, UUID.randomUUID(), 10L, "PENDING", null, Instant.now());
+        PaymentResponse attempt = new PaymentResponse(UUID.randomUUID(), ORDER_ID, UUID.randomUUID(), 10L, "PENDING", null, Instant.now(), null);
         when(paymentClient.getPaymentsByOrder(ORDER_ID, TOKEN)).thenReturn(ApiResponse.success(List.of(attempt)));
         when(historyRepository.findByOrderIdOrderByCreatedAtAsc(ORDER_ID)).thenReturn(List.of(
                 OrderStatusHistory.builder().toStatus(OrderStatus.PENDING_PAYMENT).build(),

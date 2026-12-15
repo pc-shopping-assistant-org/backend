@@ -2,25 +2,34 @@ package com.ecm.order.service;
 
 import com.ecm.common.exception.BusinessException;
 import com.ecm.common.exception.ResourceNotFoundException;
+import com.ecm.order.dto.request.ReceiveCancelledShipmentRequest;
 import com.ecm.order.dto.response.OrderStatusResponse;
+import com.ecm.order.dto.response.ShipmentReturnResponse;
 import com.ecm.order.entity.Order;
 import com.ecm.order.entity.OrderItem;
 import com.ecm.order.entity.OrderStatus;
+import com.ecm.order.entity.OrderStatusHistory;
 import com.ecm.order.helper.OrderOutbox;
 import com.ecm.order.mapper.OrderMapper;
+import com.ecm.order.messaging.rabbitmq.command.ReleaseStockCommand;
+import com.ecm.order.messaging.rabbitmq.command.StockItem;
 import com.ecm.order.repository.OrderItemRepository;
 import com.ecm.order.repository.OrderRepository;
+import com.ecm.order.repository.OrderStatusHistoryRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mapstruct.factory.Mappers;
 
 import java.util.List;
+import java.time.Instant;
 import java.util.Optional;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.clearInvocations;
@@ -38,6 +47,7 @@ class OrderServiceTest {
 
     private OrderRepository orderRepository;
     private OrderItemRepository orderItemRepository;
+    private OrderStatusHistoryRepository historyRepository;
     private OrderStatusService statusService;
     private OrderOutbox outbox;
     private OrderService service;
@@ -46,9 +56,10 @@ class OrderServiceTest {
     void setUp() {
         orderRepository = mock(OrderRepository.class);
         orderItemRepository = mock(OrderItemRepository.class);
+        historyRepository = mock(OrderStatusHistoryRepository.class);
         statusService = mock(OrderStatusService.class);
         outbox = mock(OrderOutbox.class);
-        service = new OrderService(orderRepository, orderItemRepository, statusService, outbox, Mappers.getMapper(OrderMapper.class));
+        service = new OrderService(orderRepository, orderItemRepository, historyRepository, statusService, outbox, Mappers.getMapper(OrderMapper.class));
         when(orderItemRepository.findByOrderId(ORDER_ID)).thenReturn(List.of(OrderItem.builder().orderId(ORDER_ID).productName("RAM").quantity(1).unitPrice(10L).discountAmount(0L).build()));
     }
 
@@ -136,6 +147,59 @@ class OrderServiceTest {
 
         verify(outbox).releaseStock(eq(order), any());
         verify(outbox).orderCancelled(order, "out of stock at the warehouse");
+    }
+
+    @Test
+    void cancellingAnOrderInShippingWaitsForThePackageBeforeReleasingStock() {
+        Order order = order(OrderStatus.SHIPPING);
+
+        service.cancelByEmployee(ORDER_ID, EMPLOYEE, "courier returned the package");
+
+        assertEquals(OrderStatus.CANCELLED, order.getStatus());
+        verify(outbox, never()).releaseStock(any(), any());
+        verify(outbox).orderCancelled(order, "courier returned the package");
+    }
+
+    @Test
+    void onlySellableUnitsOfReturnedShipmentsAreReleasedAndOnlyOnce() {
+        Order order = order(OrderStatus.CANCELLED);
+        UUID variantId = UUID.randomUUID();
+        OrderItem line = OrderItem.builder().id(UUID.randomUUID()).productVariantId(variantId).quantity(3).build();
+        when(orderItemRepository.findByOrderId(ORDER_ID)).thenReturn(List.of(line));
+        var request = new ReceiveCancelledShipmentRequest(List.of(new ReceiveCancelledShipmentRequest.Line(line.getId(), 2, 1)));
+        when(historyRepository.findFirstByOrderIdAndToStatusOrderByCreatedAtDesc(ORDER_ID, OrderStatus.CANCELLED))
+                .thenReturn(Optional.of(OrderStatusHistory.builder().fromStatus(OrderStatus.SHIPPING).build()));
+        when(outbox.shipmentReturn(ORDER_ID)).thenReturn(new ShipmentReturnResponse(null, null, List.of()),
+                new ShipmentReturnResponse(Instant.now(), EMPLOYEE, request.items()));
+
+        service.receiveCancelledShipment(ORDER_ID, EMPLOYEE, request);
+        service.receiveCancelledShipment(ORDER_ID, UUID.randomUUID(), request);
+
+        verify(outbox).releaseReturnedStock(order, List.of(new StockItem(variantId, 1)),
+                new ReleaseStockCommand.ShipmentReceipt(EMPLOYEE, request.items()));
+    }
+
+    @Test
+    void rejectsReceiptOfAnOldCancellationOrImpossibleQuantities() {
+        Order order = order(OrderStatus.CANCELLED);
+        OrderItem line = OrderItem.builder().id(UUID.randomUUID()).productVariantId(UUID.randomUUID()).quantity(2).build();
+        when(orderItemRepository.findByOrderId(ORDER_ID)).thenReturn(List.of(line));
+        var validLine = new ReceiveCancelledShipmentRequest.Line(line.getId(), 2, 1);
+        assertThrows(BusinessException.class,
+                () -> service.receiveCancelledShipment(ORDER_ID, EMPLOYEE, new ReceiveCancelledShipmentRequest(List.of(validLine))));
+
+        when(historyRepository.findFirstByOrderIdAndToStatusOrderByCreatedAtDesc(ORDER_ID, OrderStatus.CANCELLED))
+                .thenReturn(Optional.of(OrderStatusHistory.builder().fromStatus(OrderStatus.SHIPPING).build()));
+        when(outbox.shipmentReturn(ORDER_ID)).thenReturn(new ShipmentReturnResponse(null, null, List.of()));
+        for (var invalidLine : List.of(
+                new ReceiveCancelledShipmentRequest.Line(line.getId(), 1, 2),
+                new ReceiveCancelledShipmentRequest.Line(line.getId(), 3, 0),
+                new ReceiveCancelledShipmentRequest.Line(line.getId(), 0, 0),
+                new ReceiveCancelledShipmentRequest.Line(UUID.randomUUID(), 1, 1))) {
+            assertThrows(BusinessException.class,
+                    () -> service.receiveCancelledShipment(ORDER_ID, EMPLOYEE, new ReceiveCancelledShipmentRequest(List.of(invalidLine))));
+        }
+        verify(outbox, never()).releaseReturnedStock(eq(order), any(), any());
     }
 
     @Test

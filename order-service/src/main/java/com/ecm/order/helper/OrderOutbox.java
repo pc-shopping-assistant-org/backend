@@ -1,5 +1,6 @@
 package com.ecm.order.helper;
 
+import com.ecm.order.dto.response.ShipmentReturnResponse;
 import com.ecm.order.entity.Order;
 import com.ecm.order.entity.OrderItem;
 import com.ecm.order.entity.OutboxChannel;
@@ -18,6 +19,8 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
 import java.util.List;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.UUID;
 
 /** Queues the messages of the order saga in the outbox, so they commit together with the business change that needs them. */
@@ -40,8 +43,49 @@ public class OrderOutbox {
 
     /** Harmless for an order whose stock was never reserved: the Catalog Service gives back only what the order holds. */
     public void releaseStock(Order order, List<OrderItem> items) {
+        if (!items.isEmpty()) {
+            enqueueRelease(order, stockItems(items), null);
+        }
+    }
+
+    public void releaseReturnedStock(Order order, List<StockItem> items, ReleaseStockCommand.ShipmentReceipt receipt) {
+        enqueueRelease(order, items, receipt);
+    }
+
+    private void enqueueRelease(Order order, List<StockItem> items, ReleaseStockCommand.ShipmentReceipt receipt) {
         enqueue(order, RELEASE_STOCK_COMMAND, OutboxChannel.RABBITMQ, RabbitTopology.ROUTING_KEY_RELEASE,
-                new ReleaseStockCommand(UUID.randomUUID(), order.getId(), stockItems(items)));
+                new ReleaseStockCommand(UUID.randomUUID(), order.getId(), items, receipt));
+    }
+
+    public ShipmentReturnResponse shipmentReturn(UUID orderId) {
+        return shipmentReturns(List.of(orderId)).get(orderId);
+    }
+
+    /** A cancelled shipment without a release is pending. A legacy release without a receipt was already handled. */
+    public Map<UUID, ShipmentReturnResponse> shipmentReturns(List<UUID> shippedCancellations) {
+        if (shippedCancellations.isEmpty()) {
+            return Map.of();
+        }
+        Map<UUID, OutboxEvent> releases = new HashMap<>();
+        outboxEventRepository.findByAggregateIdInAndEventTypeOrderByCreatedAtDesc(shippedCancellations, RELEASE_STOCK_COMMAND)
+                .forEach(event -> releases.putIfAbsent(event.getAggregateId(), event));
+        Map<UUID, ShipmentReturnResponse> shipments = new HashMap<>();
+        for (UUID orderId : shippedCancellations) {
+            OutboxEvent release = releases.get(orderId);
+            if (release == null) {
+                shipments.put(orderId, new ShipmentReturnResponse(null, null, List.of()));
+                continue;
+            }
+            try {
+                var receipt = objectMapper.readValue(release.getPayload(), ReleaseStockCommand.class).shipmentReceipt();
+                if (receipt != null) {
+                    shipments.put(orderId, new ShipmentReturnResponse(release.getCreatedAt(), receipt.employeeId(), receipt.items()));
+                }
+            } catch (JsonProcessingException ex) {
+                throw new IllegalStateException("Cannot read stock release for order " + orderId, ex);
+            }
+        }
+        return shipments;
     }
 
     public void orderCancelled(Order order, String reason) {
