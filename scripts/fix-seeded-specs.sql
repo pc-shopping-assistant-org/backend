@@ -1,6 +1,7 @@
 -- One-time correction of seeded catalog specs that contradict their own product name
 -- (and, for the Ryzen 5 7600X, AMD's published 6 cores / 12 threads). Source of truth:
--- scripts/seed/catalog_seed.json. NOT applied by CI/CD; run once per database after review:
+-- scripts/seed/catalog_seed.json. NOT applied by CI/CD; run once per database after review
+-- (dry run: fix-seeded-specs.dryrun.sql, undo: fix-seeded-specs.rollback.sql, notes in scripts/README.md):
 --   psql "$CATALOG_DATABASE_URL" -v ON_ERROR_STOP=1 -f scripts/fix-seeded-specs.sql
 -- Each UPDATE is guarded by the previous wrong value, so a rerun changes nothing.
 BEGIN;
