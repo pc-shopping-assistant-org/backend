@@ -88276,7 +88276,7 @@
       "category_id": "01a119fe-8dd1-7099-a21e-29f98ff6ae4c",
       "specifications": {
         "gpu_chip": "RTX 5060 TI",
-        "vram_gb": 16,
+        "vram_gb": 8,
         "memory_type": "GDDR7",
         "memory_bus_bit": 128,
         "gpu_length_mm": 281,
@@ -88476,7 +88476,7 @@
       "category_id": "01a119fe-8dd1-7099-a21e-29f98ff6ae4c",
       "specifications": {
         "gpu_chip": "RTX 5060 TI",
-        "vram_gb": 16,
+        "vram_gb": 8,
         "memory_type": "GDDR7",
         "memory_bus_bit": 128,
         "gpu_length_mm": 208,
@@ -94212,7 +94212,7 @@
       "category_id": "01a119fe-8dd1-7f75-b299-c9a4781f9627",
       "specifications": {
         "socket": "LGA1700",
-        "cores": 8,
+        "cores": 20,
         "threads": 28,
         "tdp_watts": 125,
         "series": "Core i7",
@@ -94570,7 +94570,7 @@
         "tdp_watts": 65,
         "series": "Ryzen 5",
         "base_clock_ghz": 4.7,
-        "boost_clock_ghz": 5.3,
+        "boost_clock_ghz": 5.4,
         "cache_mb": 32,
         "has_integrated_graphics": true,
         "memory_types": [
@@ -95041,8 +95041,8 @@
       "category_id": "01a119fe-8dd1-7f75-b299-c9a4781f9627",
       "specifications": {
         "socket": "AM5",
-        "cores": 8,
-        "threads": 16,
+        "cores": 6,
+        "threads": 12,
         "tdp_watts": 105,
         "series": "Ryzen 5",
         "base_clock_ghz": 4.7,
@@ -95122,7 +95122,7 @@
         "tdp_watts": 65,
         "series": "Ryzen 5",
         "base_clock_ghz": 4.7,
-        "boost_clock_ghz": 5.3,
+        "boost_clock_ghz": 5.4,
         "cache_mb": 32,
         "has_integrated_graphics": true,
         "memory_types": [
@@ -95605,7 +95605,7 @@
         "tdp_watts": 150,
         "series": "Core i9",
         "base_clock_ghz": 3.2,
-        "boost_clock_ghz": 5.4,
+        "boost_clock_ghz": 6.0,
         "cache_mb": 32,
         "has_integrated_graphics": true,
         "memory_types": [
@@ -95776,7 +95776,7 @@
       "category_id": "01a119fe-8dd1-7f75-b299-c9a4781f9627",
       "specifications": {
         "socket": "LGA1700",
-        "cores": 8,
+        "cores": 20,
         "threads": 28,
         "tdp_watts": 125,
         "series": "Core i7",
@@ -96034,7 +96034,7 @@
         "socket": "LGA1700",
         "cores": 24,
         "threads": 32,
-        "tdp_watts": 125,
+        "tdp_watts": 150,
         "series": "Core i9",
         "base_clock_ghz": 3.2,
         "boost_clock_ghz": 6.2,
@@ -115336,7 +115336,7 @@
       "brand_id": "01a119fe-8dde-71a7-aec0-24231bece465",
       "category_id": "01a119fe-8dd2-7277-a14f-71cf9059a079",
       "specifications": {
-        "screen_inch": 45.0,
+        "screen_inch": 21.45,
         "resolution": "FHD",
         "refresh_hz": 100,
         "panel": "VA",
@@ -115605,7 +115605,7 @@
       "brand_id": "01a119fe-8dd7-707a-a256-800e99b55df4",
       "category_id": "01a119fe-8dd2-7277-a14f-71cf9059a079",
       "specifications": {
-        "screen_inch": 45.0,
+        "screen_inch": 21.45,
         "resolution": "FHD",
         "refresh_hz": 120,
         "panel": "VA",
@@ -116810,7 +116810,7 @@
       "brand_id": "01a119fe-8e62-7770-9ca8-b7d4bf1e9e85",
       "category_id": "01a119fe-8dd2-7277-a14f-71cf9059a079",
       "specifications": {
-        "screen_inch": 14.0,
+        "screen_inch": 34.14,
         "resolution": "UWQHD",
         "refresh_hz": 120,
         "panel": "IPS",

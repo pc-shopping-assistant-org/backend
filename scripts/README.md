@@ -76,3 +76,11 @@ chạy seed thủ công trước release đầu.
 Không ghi credentials vào JSON/JAR/Git. Spring/Maven không tự đọc `.env.docker`;
 Compose wrapper của infra inject env khi chạy image.
 
+## Seed spec corrections
+
+`seed/catalog_seed.json` carried 13 spec values that contradicted their own product name
+(Ryzen 5 7600X listed 8 cores / 16 threads; AMD publishes 6 / 12). The JSON is corrected, so a
+fresh seed is right. A database seeded earlier keeps the old values until
+`scripts/fix-seeded-specs.sql` is run once (guarded by the previous value, safe to rerun). It
+changes `products.specifications` only; reindex the search service afterwards so
+`specificationsText` follows.
