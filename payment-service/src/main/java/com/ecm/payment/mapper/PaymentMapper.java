@@ -10,6 +10,7 @@ import com.ecm.payment.entity.PaymentMethod;
 import org.mapstruct.Mapper;
 import org.mapstruct.Mapping;
 
+import java.time.Instant;
 import java.util.List;
 
 @Mapper(componentModel = "spring")
@@ -18,9 +19,11 @@ public interface PaymentMapper {
     Payment toEntity(CreatePaymentRequest request);
 
     @Mapping(target = "refundedAt", expression = "java(payment.getStatus() == com.ecm.payment.entity.PaymentStatus.REFUNDED ? payment.getUpdatedAt() : null)")
+    @Mapping(target = "expiresAt", ignore = true)
     PaymentResponse toResponse(Payment payment);
 
-    List<PaymentResponse> toResponseList(List<Payment> payments);
+    @Mapping(target = "refundedAt", expression = "java(payment.getStatus() == com.ecm.payment.entity.PaymentStatus.REFUNDED ? payment.getUpdatedAt() : null)")
+    PaymentResponse toResponse(Payment payment, Instant expiresAt);
 
     @Mapping(target = "refundedAt", expression = "java(payment.getStatus() == com.ecm.payment.entity.PaymentStatus.REFUNDED ? payment.getUpdatedAt() : null)")
     @Mapping(target = "refundedAmount", expression = "java(payment.getStatus() == com.ecm.payment.entity.PaymentStatus.REFUNDED ? payment.getAmount() : null)")

@@ -7,6 +7,7 @@ import com.ecm.common.exception.ResourceNotFoundException;
 import com.ecm.common.response.PageResponse;
 import com.ecm.promotion.dto.request.CreateDiscountRequest;
 import com.ecm.promotion.dto.request.UpdateDiscountRequest;
+import com.ecm.promotion.dto.response.AvailableDiscountResponse;
 import com.ecm.promotion.dto.response.DiscountResponse;
 import com.ecm.promotion.entity.ApplicationScope;
 import com.ecm.promotion.entity.Discount;
@@ -38,6 +39,7 @@ import java.util.stream.Collectors;
 public class DiscountService {
 
     private static final int MAX_PAGE_SIZE = 100;
+    private static final int MAX_AVAILABLE = 4;
 
     private final DiscountRepository discountRepository;
     private final DiscountCategoryRepository categoryRepository;
@@ -113,6 +115,13 @@ public class DiscountService {
                         Collectors.mapping(DiscountCategory::getCategoryId, Collectors.toSet())));
         return PageResponse.of(result.map(discount ->
                 discountMapper.toResponse(discount, discount.stateAt(now), targets.getOrDefault(discount.getId(), Set.of()))));
+    }
+
+    /** The codes anyone can use now, for the storefront to show. */
+    @Transactional(readOnly = true)
+    public List<AvailableDiscountResponse> listAvailable() {
+        return discountMapper.toAvailableList(
+                discountRepository.findActiveWithCode(DiscountStatus.ACTIVE, Instant.now(), PageRequest.of(0, MAX_AVAILABLE)));
     }
 
     @Transactional(readOnly = true)

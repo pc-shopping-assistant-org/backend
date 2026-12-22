@@ -27,6 +27,12 @@ public interface OrderRepository extends JpaRepository<Order, UUID> {
     @Query("SELECT o FROM Order o WHERE o.id = :id")
     Optional<Order> findByIdForUpdate(@Param("id") UUID id);
 
+    /** The oldest orders in {@code status} placed before {@code createdBefore}; only ids, each is locked and checked on its own. */
+    @Query("SELECT o.id FROM Order o WHERE o.status = :status AND o.createdAt < :createdBefore ORDER BY o.createdAt")
+    List<UUID> findIdsByStatusCreatedBefore(@Param("status") OrderStatus status,
+                                            @Param("createdBefore") Instant createdBefore,
+                                            Pageable pageable);
+
     /**
      * Keyset page, newest first on (createdAt, id), of the orders of one customer. The cursor is the (createdAt, id)
      * of the last order of the previous page, or a point after every order for the first page. The status and the

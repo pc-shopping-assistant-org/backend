@@ -7,6 +7,7 @@ import com.ecm.common.response.ApiResponse;
 import com.ecm.common.response.PageResponse;
 import com.ecm.payment.client.IdentityServiceClient;
 import com.ecm.payment.client.OrderRefundClient;
+import com.ecm.payment.config.VnpayProperties;
 import com.ecm.payment.dto.request.AdminPaymentSearchRequest;
 import com.ecm.payment.dto.request.CreatePaymentRequest;
 import com.ecm.payment.dto.response.PaymentResponse;
@@ -75,7 +76,8 @@ class PaymentServiceTest {
         identityClient = mock(IdentityServiceClient.class);
         orderRefundClient = mock(OrderRefundClient.class);
         service = new PaymentService(paymentRepository, methodRepository, new PaymentOutbox(outboxRepository, new ObjectMapper()), identityClient,
-                orderRefundClient, Mappers.getMapper(PaymentMapper.class));
+                orderRefundClient, Mappers.getMapper(PaymentMapper.class),
+                new VnpayProperties("", "", "http://pay", "http://return", 15));
         when(methodRepository.findById(COD_METHOD)).thenReturn(Optional.of(PaymentMethod.builder().id(COD_METHOD).code("COD").build()));
         when(methodRepository.findById(CARD_METHOD)).thenReturn(Optional.of(PaymentMethod.builder().id(CARD_METHOD).code("ONLINE_CARD").build()));
         when(paymentRepository.save(any(Payment.class))).thenAnswer(call -> call.getArgument(0));
@@ -84,6 +86,22 @@ class PaymentServiceTest {
             payment.setUpdatedAt(Instant.now());
             return payment;
         });
+    }
+
+    @Test
+    void onlyAWaitingVnpayPaymentTellsUntilWhenItCanBePaid() {
+        UUID vnpayMethod = UUID.randomUUID();
+        Instant createdAt = Instant.parse("2026-12-22T10:00:00Z");
+        Payment waiting = payment(vnpayMethod, PaymentStatus.PENDING);
+        waiting.setCreatedAt(createdAt);
+        Payment cash = payment(COD_METHOD, PaymentStatus.PENDING);
+        when(paymentRepository.findByOrderIdOrderByCreatedAtAsc(ORDER_ID)).thenReturn(List.of(waiting, cash));
+        when(methodRepository.findAllById(any())).thenReturn(List.of(PaymentMethod.builder().id(vnpayMethod).code("VNPAY").build()));
+
+        List<PaymentResponse> responses = service.getPaymentsByOrder(ORDER_ID, null);
+
+        assertEquals(createdAt.plusSeconds(15 * 60), responses.get(0).expiresAt());
+        assertNull(responses.get(1).expiresAt());
     }
 
     private Payment payment(UUID method, PaymentStatus status) {

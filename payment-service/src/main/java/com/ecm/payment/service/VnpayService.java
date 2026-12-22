@@ -70,8 +70,14 @@ public class VnpayService {
             throw new BusinessException(PaymentErrorCode.PAYMENT_NOT_PAYABLE);
         }
 
-        // 2. The signed pay URL; every request carries its own transaction reference, which starts with the payment id
+        // 2. The time to pay counts from the payment, not from this request
         ZonedDateTime now = ZonedDateTime.now(VIETNAM);
+        ZonedDateTime expiresAt = properties.expiresAt(payment.getCreatedAt()).atZone(VIETNAM);
+        if (!expiresAt.isAfter(now)) {
+            throw new BusinessException(PaymentErrorCode.PAYMENT_NOT_PAYABLE);
+        }
+
+        // 3. The signed pay URL; every request carries its own transaction reference, which starts with the payment id
         Map<String, String> fields = new HashMap<>();
         fields.put("vnp_Version", VERSION);
         fields.put("vnp_Command", COMMAND);
@@ -85,7 +91,7 @@ public class VnpayService {
         fields.put("vnp_ReturnUrl", properties.returnUrl());
         fields.put("vnp_IpAddr", ipAddress);
         fields.put("vnp_CreateDate", TIME_FORMAT.format(now));
-        fields.put("vnp_ExpireDate", TIME_FORMAT.format(now.plusMinutes(properties.expireMinutes())));
+        fields.put("vnp_ExpireDate", TIME_FORMAT.format(expiresAt));
         return new VnpayUrlResponse(properties.payUrl() + "?" + signer.signedQuery(fields));
     }
 
@@ -105,7 +111,9 @@ public class VnpayService {
         if (!isAmount(callback.get("vnp_Amount"), payment.getAmount())) {
             return new Outcome("04", "Invalid amount", null);
         }
-        if (payment.getStatus() != PaymentStatus.PENDING) {
+        // Money taken for a payment the order cancellation already closed is still recorded, so it can be refunded
+        boolean paid = SUCCESS.equals(callback.get("vnp_ResponseCode")) && SUCCESS.equals(callback.get("vnp_TransactionStatus"));
+        if (payment.getStatus() != PaymentStatus.PENDING && !(paid && payment.getStatus() == PaymentStatus.CANCELLED)) {
             return new Outcome("02", "Payment already confirmed", resultOf(payment, RESULT_FAILED));
         }
 
@@ -115,7 +123,6 @@ public class VnpayService {
         }
 
         // 3. Paid, abandoned by the customer (stays payable) or failed
-        boolean paid = SUCCESS.equals(callback.get("vnp_ResponseCode")) && SUCCESS.equals(callback.get("vnp_TransactionStatus"));
         if (!paid && USER_CANCELLED.equals(callback.get("vnp_ResponseCode"))) {
             return new Outcome("00", "Confirm Success", resultOf(payment, RESULT_CANCELLED));
         }

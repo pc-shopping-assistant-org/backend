@@ -12,6 +12,7 @@ public record PaymentResponse(
         String status,
         Instant paidAt,
         Instant createdAt,
-        Instant refundedAt
+        Instant refundedAt,
+        Instant expiresAt
 ) {
 }

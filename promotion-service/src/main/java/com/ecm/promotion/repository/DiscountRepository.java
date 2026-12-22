@@ -47,6 +47,14 @@ public interface DiscountRepository extends JpaRepository<Discount, UUID> {
 
     List<Discount> findByIdIn(Collection<UUID> ids);
 
+    /** The discounts a customer can type the code of now, the ones ending soonest first. */
+    @Query("""
+            select d from Discount d
+            where d.code is not null and d.status = :status and d.startAt <= :now and d.endAt > :now
+            order by d.endAt
+            """)
+    List<Discount> findActiveWithCode(@Param("status") DiscountStatus status, @Param("now") Instant now, Pageable pageable);
+
     /**
      * Non-deleted discounts, newest first. A null {@code state} (LOCKED, SCHEDULED, RUNNING or EXPIRED) lists every
      * one of them; a locked discount is LOCKED whatever its dates, so the other states only match ACTIVE rows.
