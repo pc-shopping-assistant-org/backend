@@ -8,6 +8,7 @@ import com.ecm.promotion.dto.request.CreateDiscountRequest;
 import com.ecm.promotion.dto.request.UpdateDiscountRequest;
 import com.ecm.promotion.dto.request.UpdateDiscountStatusRequest;
 import com.ecm.promotion.dto.response.ApplyDiscountResponse;
+import com.ecm.promotion.dto.response.AvailableDiscountResponse;
 import com.ecm.promotion.dto.response.DiscountResponse;
 import com.ecm.promotion.entity.DiscountState;
 import com.ecm.promotion.service.DiscountApplyService;
@@ -28,6 +29,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.util.List;
 import java.util.UUID;
 
 @RestController
@@ -52,6 +54,11 @@ public class DiscountController {
                                                             @RequestParam(defaultValue = DEFAULT_PAGE_SIZE) int size,
                                                             @RequestParam(required = false) DiscountState state) {
         return ApiResponse.success(discountService.list(page, size, state));
+    }
+
+    @GetMapping("/available")
+    public ApiResponse<List<AvailableDiscountResponse>> listAvailable() {
+        return ApiResponse.success(discountService.listAvailable());
     }
 
     @GetMapping("/{id}")

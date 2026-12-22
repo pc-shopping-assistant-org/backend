@@ -20,6 +20,8 @@ public class SecurityConfig {
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers(HttpMethod.POST, "/discounts/apply").authenticated()
                         .requestMatchers(HttpMethod.GET, "/actuator/health", "/actuator/info").permitAll()
+                        // The codes the home page shows, also to a visitor who has not signed in
+                        .requestMatchers(HttpMethod.GET, "/discounts/available").permitAll()
                         .requestMatchers("/discounts/**").hasRole("EMPLOYEE")
                         .anyRequest().authenticated())
                 .exceptionHandling(exceptions -> exceptions
