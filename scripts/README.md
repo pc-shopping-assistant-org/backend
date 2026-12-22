@@ -76,3 +76,21 @@ chạy seed thủ công trước release đầu.
 Không ghi credentials vào JSON/JAR/Git. Spring/Maven không tự đọc `.env.docker`;
 Compose wrapper của infra inject env khi chạy image.
 
+## Seed spec corrections
+
+`seed/catalog_seed.json` carried 13 spec values that contradicted their own product name
+(Ryzen 5 7600X listed 8 cores / 16 threads; AMD publishes 6 / 12). The JSON is corrected, so a
+fresh seed is right. A database seeded earlier keeps the old values until
+`scripts/fix-seeded-specs.sql` is run once (guarded by the previous value, safe to rerun). It
+changes `products.specifications` (and `updated_at`) of 12 seed-owned rows only.
+
+Applying it safely:
+
+1. `fix-seeded-specs.dryrun.sql` (SELECT only): every row must show `seed_owner = t` and `guard_matches = t`.
+2. Back up first: `pg_dump -t products catalog_db > products.backup.sql` (about 2.4 MB).
+3. Apply `fix-seeded-specs.sql`; expect `applied: 13 of 13` (a rerun prints `0 of 13`).
+4. `fix-seeded-specs.rollback.sql` restores the previous values the same guarded way.
+5. Search index: with the Debezium connector registered (`infra/config/debezium/catalog-connector.json`),
+   the `products` row change reaches `sync-service` through `catalog.changed` and reindexes by itself. If
+   no connector is registered, the index only follows through `POST /products/sync` (ADMIN, full rebuild).
+   Check `GET /connectors` on Kafka Connect and `pg_replication_slots` before relying on CDC.

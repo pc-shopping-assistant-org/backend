@@ -16,6 +16,7 @@ import com.ecm.promotion.exception.PromotionErrorCode;
 import com.ecm.promotion.mapper.DiscountMapper;
 import com.ecm.promotion.repository.DiscountCategoryRepository;
 import com.ecm.promotion.repository.DiscountRepository;
+import org.mapstruct.factory.Mappers;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -58,10 +59,7 @@ class DiscountServiceTest {
         discountRepository = mock(DiscountRepository.class);
         categoryRepository = mock(DiscountCategoryRepository.class);
         categoryChecker = mock(DiscountCategoryChecker.class);
-        DiscountMapper mapper = (discount, state, categoryIds) -> new DiscountResponse(discount.getId(), discount.getCode(),
-                discount.getTitle(), discount.getDiscountType(), discount.getValue(), discount.getApplicationScope(),
-                discount.getMinOrderAmount(), discount.getStartAt(), discount.getEndAt(), discount.getDescription(),
-                discount.getStatus(), state, categoryIds, discount.getCreatedAt(), discount.getUpdatedAt());
+        DiscountMapper mapper = Mappers.getMapper(DiscountMapper.class);
         service = new DiscountService(discountRepository, categoryRepository, categoryChecker, mapper);
         when(discountRepository.save(any(Discount.class))).thenAnswer(call -> {
             Discount saved = call.getArgument(0);

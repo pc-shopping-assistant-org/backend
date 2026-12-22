@@ -13,6 +13,8 @@ public record PaymentResponse(
         PaymentStatus status,
         Instant paidAt,
         Instant createdAt,
-        Instant refundedAt
+        Instant refundedAt,
+        /** Until when an online payment can still be paid; null for one that is not waiting for VNPAY. */
+        Instant expiresAt
 ) {
 }

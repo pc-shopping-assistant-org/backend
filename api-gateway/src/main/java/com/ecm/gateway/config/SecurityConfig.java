@@ -27,6 +27,7 @@ public class SecurityConfig {
                                 "/catalog-service/product-variants/**", "/catalog-service/hardware-types", "/search-service/products/search").permitAll()
                         .requestMatchers(HttpMethod.GET, "/payments/vnpay/ipn", "/payments/vnpay/return",
                                 "/payment-service/payments/vnpay/ipn", "/payment-service/payments/vnpay/return").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/promotion-service/discounts/available").permitAll()
                         .requestMatchers(HttpMethod.GET, "/actuator/health", "/actuator/info").permitAll()
                         .anyRequest().authenticated())
                 .addFilterAfter(revokedTokenFilter, BearerTokenAuthenticationFilter.class)
