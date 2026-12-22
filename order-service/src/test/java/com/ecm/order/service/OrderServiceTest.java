@@ -86,6 +86,28 @@ class OrderServiceTest {
     }
 
     @Test
+    void anUnpaidOrderIsCancelledAndItsStockReleased() {
+        Order order = order(OrderStatus.PENDING_PAYMENT);
+
+        service.cancelUnpaid(ORDER_ID);
+
+        verify(statusService).transition(order, OrderStatus.CANCELLED, null, "Payment not received in time");
+        verify(outbox).releaseStock(eq(order), any());
+        verify(outbox).orderCancelled(order, "Payment not received in time");
+    }
+
+    @Test
+    void anOrderPaidOrCancelledMeanwhileIsLeftAlone() {
+        for (OrderStatus status : List.of(OrderStatus.PENDING_CONFIRMATION, OrderStatus.CANCELLED)) {
+            order(status);
+
+            service.cancelUnpaid(ORDER_ID);
+        }
+
+        verifyNoInteractions(statusService, outbox);
+    }
+
+    @Test
     void cancellingGivesTheStockBackAndAnnouncesTheCancellation() {
         Order order = order(OrderStatus.PENDING_PAYMENT);
 

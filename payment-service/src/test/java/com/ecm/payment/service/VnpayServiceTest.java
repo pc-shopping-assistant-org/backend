@@ -15,6 +15,10 @@ import org.junit.jupiter.api.Test;
 
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
@@ -57,7 +61,7 @@ class VnpayServiceTest {
         paymentService = mock(PaymentService.class);
         service = new VnpayService(properties, signer, paymentRepository, methodRepository, paymentService);
         payment = Payment.builder().id(PAYMENT_ID).orderId(ORDER_ID).customerId(CUSTOMER).paymentMethodId(METHOD_ID)
-                .amount(2_310_000L).status(PaymentStatus.PENDING).build();
+                .amount(2_310_000L).status(PaymentStatus.PENDING).createdAt(Instant.now()).build();
         when(paymentRepository.findById(PAYMENT_ID)).thenReturn(Optional.of(payment));
         when(paymentRepository.findByIdForUpdate(PAYMENT_ID)).thenReturn(Optional.of(payment));
         when(methodRepository.findById(METHOD_ID)).thenReturn(Optional.of(PaymentMethod.builder().id(METHOD_ID).code("VNPAY").name("VNPAY").build()));
@@ -135,7 +139,43 @@ class VnpayServiceTest {
                 assertThrows(BusinessException.class, () -> service.createPaymentUrl(PAYMENT_ID, CUSTOMER, "127.0.0.1")).getErrorCode());
     }
 
+    @Test
+    void askingAgainDoesNotExtendTheTimeToPay() {
+        payment.setCreatedAt(Instant.now().minus(Duration.ofMinutes(10)));
+
+        Map<String, String> params = parse(service.createPaymentUrl(PAYMENT_ID, CUSTOMER, "127.0.0.1").paymentUrl());
+
+        assertEquals(DateTimeFormatter.ofPattern("yyyyMMddHHmmss").withZone(ZoneId.of("Asia/Ho_Chi_Minh"))
+                .format(payment.getCreatedAt().plus(Duration.ofMinutes(15))), params.get("vnp_ExpireDate"));
+    }
+
+    @Test
+    void anExpiredPaymentGetsNoPayUrl() {
+        payment.setCreatedAt(Instant.now().minus(Duration.ofMinutes(16)));
+
+        assertEquals(PaymentErrorCode.PAYMENT_NOT_PAYABLE,
+                assertThrows(BusinessException.class, () -> service.createPaymentUrl(PAYMENT_ID, CUSTOMER, "127.0.0.1")).getErrorCode());
+    }
+
     // ---- the callback ----
+
+    @Test
+    void moneyArrivingAfterThePaymentWasCancelledIsRecorded() {
+        payment.setStatus(PaymentStatus.CANCELLED);
+
+        VnpayService.Outcome outcome = service.settle(callback("00", "00", "231000000"));
+
+        verify(paymentService).settleOnline(eq(payment), eq(true), eq("14123456"), anyString());
+        assertEquals("00", outcome.rspCode());
+    }
+
+    @Test
+    void aFailureReportedForACancelledPaymentChangesNothing() {
+        payment.setStatus(PaymentStatus.CANCELLED);
+
+        assertEquals("02", service.settle(callback("51", "02", "231000000")).rspCode());
+        verify(paymentService, never()).settleOnline(any(), anyBoolean(), any(), anyString());
+    }
 
     @Test
     void aSuccessfulCallbackPaysThePayment() {

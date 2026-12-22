@@ -40,6 +40,8 @@ public class OrderService {
     private static final Set<OrderStatus> EMPLOYEE_CANCELLABLE = Set.of(
             OrderStatus.PENDING_PAYMENT, OrderStatus.PENDING_CONFIRMATION, OrderStatus.CONFIRMED, OrderStatus.SHIPPING);
 
+    private static final String UNPAID_REASON = "Payment not received in time";
+
     /**
      * What an employee moves an order on to. The first step, PENDING_PAYMENT to PENDING_CONFIRMATION, belongs to the
      * payment result and cancelling has its own use case, so neither is here.
@@ -78,6 +80,18 @@ public class OrderService {
         String cleanReason = cleanReason(reason);
         cancel(order, EMPLOYEE_CANCELLABLE, employeeId, cleanReason);
         return orderMapper.toStatusResponse(order, cleanReason);
+    }
+
+    /** Cancels an order the customer did not pay in time; nothing happens when it was paid or cancelled meanwhile. */
+    @Transactional
+    public void cancelUnpaid(UUID orderId) {
+        // 1. Lock the order so a payment result cannot change it meanwhile
+        Order order = orderRepository.findByIdForUpdate(orderId).orElseThrow(() -> new ResourceNotFoundException("Order", orderId));
+
+        // 2. Only an order still waiting for its payment is cancelled
+        if (order.getStatus() == OrderStatus.PENDING_PAYMENT) {
+            cancel(order, Set.of(OrderStatus.PENDING_PAYMENT), null, UNPAID_REASON);
+        }
     }
 
     @Transactional

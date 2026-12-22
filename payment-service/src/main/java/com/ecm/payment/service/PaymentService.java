@@ -8,6 +8,7 @@ import com.ecm.common.exception.ResourceNotFoundException;
 import com.ecm.common.response.PageResponse;
 import com.ecm.payment.client.IdentityServiceClient;
 import com.ecm.payment.client.OrderRefundClient;
+import com.ecm.payment.config.VnpayProperties;
 import com.ecm.payment.dto.request.AdminPaymentSearchRequest;
 import com.ecm.payment.dto.request.PaymentWebhookRequest;
 import com.ecm.payment.dto.response.AdminPaymentMethodResponse;
@@ -40,6 +41,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -60,6 +62,7 @@ public class PaymentService {
     private final IdentityServiceClient identityServiceClient;
     private final OrderRefundClient orderRefundClient;
     private final PaymentMapper paymentMapper;
+    private final VnpayProperties vnpayProperties;
 
     @Transactional(readOnly = true)
     public List<PaymentMethodResponse> getActivePaymentMethods() {
@@ -78,7 +81,16 @@ public class PaymentService {
         List<Payment> payments = customerId == null
                 ? paymentRepository.findByOrderIdOrderByCreatedAtAsc(orderId)
                 : paymentRepository.findByOrderIdAndCustomerIdOrderByCreatedAtAsc(orderId, customerId);
-        return paymentMapper.toResponseList(payments);
+
+        // Which of the waiting payments go through VNPAY, in one query: only those have a time limit
+        Set<UUID> vnpayMethodIds = paymentMethodRepository.findAllById(payments.stream()
+                        .filter(payment -> payment.getStatus() == PaymentStatus.PENDING)
+                        .map(Payment::getPaymentMethodId).distinct().toList()).stream()
+                .filter(method -> VnpayService.PAYMENT_METHOD_CODE.equals(method.getCode()))
+                .map(PaymentMethod::getId).collect(Collectors.toSet());
+        return payments.stream().map(payment -> paymentMapper.toResponse(payment,
+                payment.getStatus() == PaymentStatus.PENDING && vnpayMethodIds.contains(payment.getPaymentMethodId())
+                        ? vnpayProperties.expiresAt(payment.getCreatedAt()) : null)).toList();
     }
 
     @Transactional

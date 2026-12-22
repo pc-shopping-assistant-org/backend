@@ -325,7 +325,7 @@ class OrderQueryServiceTest {
         when(orderRepository.findByIdAndCustomerId(ORDER_ID, CUSTOMER)).thenReturn(Optional.of(order(ORDER_ID, Instant.now())));
         when(orderItemRepository.findByOrderId(ORDER_ID)).thenReturn(List.of(OrderItem.builder().id(UUID.randomUUID()).orderId(ORDER_ID)
                 .productName("RAM Kit").sku("SKU-1").variantLabel("Color: Blue").quantity(2).unitPrice(500L).discountAmount(100L).build()));
-        PaymentResponse attempt = new PaymentResponse(UUID.randomUUID(), ORDER_ID, UUID.randomUUID(), 100L, "PENDING", null, Instant.now(), null);
+        PaymentResponse attempt = new PaymentResponse(UUID.randomUUID(), ORDER_ID, UUID.randomUUID(), 100L, "PENDING", null, Instant.now(), null, null);
         when(paymentClient.getPaymentsByOrder(ORDER_ID, TOKEN)).thenReturn(ApiResponse.success(List.of(attempt)));
 
         OrderDetailResponse detail = service.getDetail(ORDER_ID, CUSTOMER, TOKEN);
